@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Conejito de Puntos</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <script>
+        (() => {
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+
+            const GRID_STEP = 6;
+            const DOT_RADIUS = 2.3;
+            const COLOR_WHITE = '#FFFFFF';
+            const COLOR_PINK = '#FF85B3';
+
+            let width = window.innerWidth;
+            let height = window.innerHeight;
+            let groundY = height * 0.78;
+
+            const bunny = {
+                x: width * 0.5,
+                y: groundY,
+                vx: 0,
+                vy: 0,
+                facing: 1,
+                grounded: true,
+                hasDoubleJumped: false,
+                airHoldTimer: 0,
+                crouchTimer: 0,
+                pendingJumpForce: 0,
+                hopCooldown: 0,
+                scaleX: 1,
+                scaleY: 1,
+                unitScale: 1,
+                bodyPitch: 0,
+                legExtend: 0,
+                frontReach: 0,
+                earAngle: -0.06,
+                earVel: 0,
+                blinkTimer: 0,
+                nextBlink: 140,
+                noseTwitch: 0,
+                dotHitCooldown: 0
+            };
+
+            // Frase matricial que se revela letra a letra al golpearla saltando
+            const PHRASE = 'FELIZ ANIVERSARIO';
+            const revealedLetters = new Array(PHRASE.length).fill(false);
+            const letterRevealProgress = new Array(PHRASE.length).fill(0);
+            const letterPopScales = new Array(PHRASE.length).fill(0);
+            const letterBounceY = new Array(PHRASE.length).fill(0);
+            let letterHitboxes = [];
+
+            // Mapa de glifos 5x7 para dibujar cada letra con la misma cuadrícula de puntos
+            const GLYPHS = {
+                F: [
+                    '11111',
+                    '10000',
+                    '10000',
+                    '11110',
+                    '10000',
+                    '10000',
+                    '10000'
+                ],
+                E: [
+                    '11111',
+                    '10000',
+                    '10000',
+                    '11110',
+                    '10000',
+                    '10000',
+                    '11111'
+                ],
+                L: [
+                    '10000',
+                    '10000',
+                    '10000',
+                    '10000',
+                    '10000',
+                    '10000',
+                    '11111'
+                ],
+                I: [
+                    '11111',
+                    '00100',
+                    '00100',
+                    '00100',
+                    '00100',
+                    '00100',
+                    '11111'
+                ],
+                Z: [
+                    '11111',
+                    '00001',
+                    '00010',
+                    '00100',
+                    '01000',
+                    '10000',
+                    '11111'
+                ],
+                A: [
+                    '01110',
+                    '10001',
+                    '10001',
+                    '11111',
+                    '10001',
+                    '10001',
+                    '10001'
+                ],
+                N: [
+                    '10001',
+                    '11001',
+                    '10101',
+                    '10011',
+                    '10001',
+                    '10001',
+                    '10001'
+                ],
+                V: [
+                    '10001',
+                    '10001',
+                    '10001',
+                    '10001',
+                    '10001',
+                    '01010',
+                    '00100'
+                ],
+                R: [
+                    '11110',
+                    '10001',
+                    '10001',
+                    '11110',
+                    '10100',
+                    '10010',
+                    '10001'
+                ],
+                S: [
+                    '01111',
+                    '10000',
+                    '10000',
+                    '01110',
+                    '00001',
+                    '00001',
+                    '11110'
+                ],
+                O: [
+                    '01110',
+                    '10001',
+                    '10001',
+                    '10001',
+                    '10001',
+                    '10001',
+                    '01110'
+                ]
+            };
+
+            function computeLetterLayout() {
+                letterHitboxes = [];
+                const len = PHRASE.length;
+                const marginX = Math.max(18, width * 0.035);
+                // Toda la frase en una sola fila con puntos del mismo grosor y separación que el conejo
+                const textStep = GRID_STEP;
+                const textRadius = DOT_RADIUS;
+                const letterAdvance = textStep * 6;
+                const totalWidth = (len - 1) * letterAdvance + 4 * textStep;
+                const startX = (width - totalWidth) * 0.5;
+                const glyphY = Math.max(95, height * 0.34);
+
+                for (let idx = 0; idx < len; idx++) {
+                    const ch = PHRASE[idx];
+                    if (ch === ' ') continue;
+
+                    const glyphX = startX + idx * letterAdvance;
+                    const glyphW = 4 * textStep;
+                    const glyphH = 6 * textStep;
+
+                    const glyph = GLYPHS[ch];
+                    const orderedDots = [];
+                    if (glyph) {
+                        for (let col = 0; col < 5; col++) {
+                            for (let r = 0; r < 7; r++) {
+                                if (glyph[r][col] === '1') {
+                                    orderedDots.push({
+                                        px: glyphX + col * textStep,
+                                        py: glyphY + r * textStep,
+                                        revealed: false,
+                                        pop: 0,
+                                        bounceY: 0
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    letterHitboxes.push({
+                        idx,
+                        ch,
+                        x: glyphX,
+                        y: glyphY,
+                        cx: glyphX + glyphW * 0.5,
+                        cy: glyphY + glyphH * 0.5,
+                        w: glyphW,
+                        h: glyphH,
+                        textStep,
+                        textRadius,
+                        dots: orderedDots
+                    });
+                }
+            }
+
+            const pointer = {
+                x: width * 0.5,
+                y: groundY,
+                active: false,
+                isDown: false,
+                holdFrames: 0
+            };
+
+            const keys = {
+                left: false,
+                right: false
+            };
+
+            function resize() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                width = window.innerWidth;
+                height = window.innerHeight;
+                canvas.width = width * dpr;
+                canvas.height = height * dpr;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                groundY = height * 0.78;
+                bunny.unitScale = Math.max(0.85, Math.min(1.32, Math.min(width, height) / 620));
+
+                if (bunny.grounded) {
+                    bunny.y = groundY;
+                }
+                bunny.x = Math.max(85 * bunny.unitScale, Math.min(width - 85 * bunny.unitScale, bunny.x));
+                if (!pointer.active) {
+                    pointer.x = bunny.x;
+                }
+                computeLetterLayout();
+            }
+
+            window.addEventListener('resize', resize);
+            resize();
+
+            function lerp(a, b, t) {
+                return a + (b - a) * t;
+            }
+
+            function triggerJump(customStrength) {
+                if (bunny.grounded && bunny.crouchTimer <= 0) {
+                    bunny.crouchTimer = 6;
+                    bunny.pendingJumpForce = customStrength || Math.min(20.5, Math.max(14.5, height * 0.025));
+                } else if (!bunny.grounded && !bunny.hasDoubleJumped) {
+                    bunny.hasDoubleJumped = true;
+                    bunny.vy = -Math.min(18.0, Math.max(12.5, height * 0.022));
+                    bunny.scaleX = 0.74;
+                    bunny.scaleY = 1.32;
+                    bunny.earVel = -0.35;
+                    bunny.legExtend = 1;
+                    bunny.frontReach = 0.8;
+                }
+            }
+
+            function updatePointerPosition(clientX, clientY) {
+                pointer.x = clientX;
+                pointer.y = clientY;
+                pointer.active = true;
+            }
+
+            window.addEventListener('mousemove', (e) => {
+                updatePointerPosition(e.clientX, e.clientY);
+            });
+
+            window.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                updatePointerPosition(e.clientX, e.clientY);
+                pointer.isDown = true;
+                pointer.holdFrames = 0;
+                triggerJump();
+            });
+
+            window.addEventListener('mouseup', () => {
+                pointer.isDown = false;
+                pointer.holdFrames = 0;
+            });
+
+            window.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 0) {
+                    const t = e.touches[0];
+                    updatePointerPosition(t.clientX, t.clientY);
+                    pointer.isDown = true;
+                    pointer.holdFrames = 0;
+                    triggerJump();
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchmove', (e) => {
+                if (e.touches.length > 0) {
+                    const t = e.touches[0];
+                    updatePointerPosition(t.clientX, t.clientY);
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchend', () => {
+                pointer.isDown = false;
+                pointer.holdFrames = 0;
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+                if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+                if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+                    e.preventDefault();
+                    triggerJump();
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+                if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+            });
+
+            function isInsideEllipse(px, py, cx, cy, rx, ry) {
+                const dx = (px - cx) / rx;
+                const dy = (py - cy) / ry;
+                return (dx * dx + dy * dy) <= 1;
+            }
+
+            function isInsideRotatedEllipse(px, py, cx, cy, rx, ry, angle) {
+                const dx = px - cx;
+                const dy = py - cy;
+                const c = Math.cos(-angle);
+                const s = Math.sin(-angle);
+                const u = (dx * c - dy * s) / rx;
+                const v = (dx * s + dy * c) / ry;
+                return (u * u + v * v) <= 1;
+            }
+
+            function sampleBunnyPoint(lx, ly, isBlinking) {
+                const pitch = bunny.bodyPitch || 0;
+                if (Math.abs(pitch) > 0.001) {
+                    const pivotY = -20;
+                    const dy = ly - pivotY;
+                    const cosP = Math.cos(-pitch);
+                    const sinP = Math.sin(-pitch);
+                    const rx = lx * cosP - dy * sinP;
+                    const ry = pivotY + lx * sinP + dy * cosP;
+                    lx = rx;
+                    ly = ry;
+                }
+
+                // Cola esponjosa de conejo regordete en la parte trasera baja
+                if (isInsideEllipse(lx, ly, -29, -13, 8.2, 8.2)) {
+                    return COLOR_WHITE;
+                }
+
+                // Patas traseras de conejo: muslo redondeado + pata larga con movimiento articulado al saltar
+                const backThighX = lerp(-12, -26, bunny.legExtend);
+                const backThighY = lerp(-9, -6, bunny.legExtend);
+                const backThighAngle = lerp(-0.32, 0.72, bunny.legExtend);
+
+                const backFootX = lerp(-5, -43, bunny.legExtend);
+                const backFootY = lerp(-2.2, 4.5, bunny.legExtend);
+                const backFootAngle = lerp(0, 0.68, bunny.legExtend);
+
+                // Patitas delanteras regordetas que se encogen al subir y se proyectan al frente al caer
+                const frontArmX = lerp(11, 22, bunny.frontReach);
+                const frontArmY = lerp(-8, -17, bunny.frontReach);
+                const frontArmAngle = lerp(0.15, -0.95, bunny.frontReach);
+
+                const frontPawX = lerp(13, 30, bunny.frontReach);
+                const frontPawY = lerp(-2.2, -16, bunny.frontReach);
+
+                if (
+                    isInsideRotatedEllipse(lx, ly, backThighX, backThighY, 11.5, 8.5, backThighAngle) ||
+                    isInsideRotatedEllipse(lx, ly, backFootX, backFootY, 13.5, 3.9, backFootAngle) ||
+                    isInsideRotatedEllipse(lx, ly, frontArmX, frontArmY, 4.8, 8.2, frontArmAngle) ||
+                    isInsideEllipse(lx, ly, frontPawX, frontPawY, 6.0, 3.3)
+                ) {
+                    return COLOR_WHITE;
+                }
+
+                // Cuerpo regordete y redondeado de conejo
+                const inBody =
+                    isInsideRotatedEllipse(lx, ly, -7, -17, 21.5, 16.5, -0.20) ||
+                    isInsideRotatedEllipse(lx, ly, 2, -23, 17.5, 14.5, -0.35) ||
+                    isInsideEllipse(lx, ly, 5, -29, 13.5, 9.5);
+
+                if (inBody) {
+                    return COLOR_WHITE;
+                }
+
+                // Cabeza de conejo cachetona con hocico alargado hacia delante
+                const inHead =
+                    isInsideRotatedEllipse(lx, ly, 6, -39, 15.0, 12.5, -0.12) || // cráneo
+                    isInsideRotatedEllipse(lx, ly, 16, -37, 12.0, 9.0, 0.12) ||  // hocico
+                    isInsideEllipse(lx, ly, 12, -32, 11.5, 7.2);                  // moflete regordete
+
+                if (inHead) {
+                    // Naricita rosita en la punta del hocico
+                    if (isInsideEllipse(lx, ly, 26.0 + bunny.noseTwitch, -37.5, 3.0, 2.3)) {
+                        return COLOR_PINK;
+                    }
+
+                    // Un único ojo grande de conejo de perfil
+                    if (!isBlinking) {
+                        if (isInsideRotatedEllipse(lx, ly, 13.5, -41.0, 3.8, 4.8, -0.15)) {
+                            return null;
+                        }
+                    } else {
+                        if (Math.abs(ly + 41.0) <= 1.1 && lx >= 10.0 && lx <= 17.0) {
+                            return null;
+                        }
+                    }
+
+                    return COLOR_WHITE;
+                }
+
+                // Orejas largas y altas de conejo con interior rosita
+                const earBaseX = 2;
+                const earBaseY = -45;
+                const cosA = Math.cos(bunny.earAngle);
+                const sinA = Math.sin(bunny.earAngle);
+                const dx = lx - earBaseX;
+                const dy = ly - earBaseY;
+                const ex = dx * cosA - dy * sinA;
+                const ey = dx * sinA + dy * cosA;
+
+                // Oreja trasera ligeramente inclinada atrás
+                if (isInsideRotatedEllipse(ex, ey, -6.5, -23, 6.4, 25.0, -0.22)) {
+                    if (isInsideRotatedEllipse(ex, ey, -6.5, -23, 2.9, 17.5, -0.22)) {
+                        return COLOR_PINK;
+                    }
+                    return COLOR_WHITE;
+                }
+
+                // Oreja delantera más erguida
+                if (isInsideRotatedEllipse(ex, ey, 2.0, -24, 6.8, 26.5, -0.05)) {
+                    if (isInsideRotatedEllipse(ex, ey, 2.0, -24, 3.1, 18.5, -0.05)) {
+                        return COLOR_PINK;
+                    }
+                    return COLOR_WHITE;
+                }
+
+                return null;
+            }
+
+            function update() {
+                const s = bunny.unitScale;
+                const margin = 85 * s;
+
+                // Control de doble salto al dejar pulsado el clic o el dedo
+                if (pointer.isDown) {
+                    pointer.holdFrames++;
+                    if (!bunny.grounded && !bunny.hasDoubleJumped && pointer.holdFrames === 12) {
+                        triggerJump();
+                    }
+                }
+
+                // Movimiento horizontal únicamente bajo control del usuario
+                let moveDir = 0;
+                if (keys.left) moveDir -= 1;
+                if (keys.right) moveDir += 1;
+
+                if (moveDir !== 0) {
+                    bunny.facing = moveDir;
+                    bunny.vx = lerp(bunny.vx, moveDir * 7.2, 0.2);
+                } else if (pointer.active) {
+                    const diffX = pointer.x - bunny.x;
+                    if (Math.abs(diffX) > 10) {
+                        bunny.facing = diffX > 0 ? 1 : -1;
+                        const desiredVx = Math.max(-9.5, Math.min(9.5, diffX * 0.085));
+                        bunny.vx = lerp(bunny.vx, desiredVx, 0.16);
+                    } else {
+                        bunny.vx = lerp(bunny.vx, 0, 0.25);
+                    }
+                } else {
+                    bunny.vx = lerp(bunny.vx, 0, 0.22);
+                }
+
+                // Saltitos rítmicos en tierra cuando se desplaza
+                if (bunny.hopCooldown > 0) bunny.hopCooldown--;
+                if (
+                    bunny.grounded &&
+                    bunny.crouchTimer <= 0 &&
+                    Math.abs(bunny.vx) > 1.3 &&
+                    bunny.hopCooldown === 0
+                ) {
+                    bunny.grounded = false;
+                    bunny.vy = -5.4;
+                    bunny.scaleX = 0.88;
+                    bunny.scaleY = 1.14;
+                    bunny.earVel -= 0.09;
+                    bunny.hopCooldown = 16;
+                }
+
+                // Anticipación previa al salto alto (compresión)
+                if (bunny.crouchTimer > 0) {
+                    bunny.crouchTimer--;
+                    bunny.scaleX = lerp(bunny.scaleX, 1.26, 0.35);
+                    bunny.scaleY = lerp(bunny.scaleY, 0.74, 0.35);
+                    bunny.bodyPitch = lerp(bunny.bodyPitch, 0.12, 0.3);
+                    if (bunny.crouchTimer === 0) {
+                        bunny.grounded = false;
+                        bunny.hasDoubleJumped = false;
+                        bunny.vy = -bunny.pendingJumpForce;
+                        bunny.scaleX = 0.72;
+                        bunny.scaleY = 1.34;
+                        bunny.earVel = -0.32;
+                    }
+                }
+
+                // Física vertical con leve suspensión en el ápice del salto
+                if (!bunny.grounded) {
+                    const apexFactor = Math.abs(bunny.vy) < 2.2 ? 0.68 : 1.0;
+                    bunny.vy += 0.62 * apexFactor;
+                    bunny.y += bunny.vy;
+
+                    if (bunny.vy < 0) {
+                        // Subiendo: torso inclinado hacia arriba, patas traseras estiradas hacia atrás y delanteras recogidas
+                        bunny.bodyPitch = lerp(bunny.bodyPitch, -0.28, 0.24);
+                        bunny.legExtend = lerp(bunny.legExtend, 1.0, 0.32);
+                        bunny.frontReach = lerp(bunny.frontReach, 0.15, 0.22);
+                    } else {
+                        // Cayendo: recoge patas traseras y adelanta las patitas delanteras para aterrizar
+                        bunny.bodyPitch = lerp(bunny.bodyPitch, 0.20, 0.18);
+                        bunny.legExtend = lerp(bunny.legExtend, 0.18, 0.22);
+                        bunny.frontReach = lerp(bunny.frontReach, 1.0, 0.28);
+                    }
+
+                    if (bunny.y >= groundY) {
+                        bunny.y = groundY;
+                        bunny.vy = 0;
+                        bunny.grounded = true;
+                        bunny.hasDoubleJumped = false;
+                        bunny.scaleX = 1.24;
+                        bunny.scaleY = 0.78;
+                        bunny.earVel += 0.28;
+                    }
+                } else {
+                    bunny.bodyPitch = lerp(bunny.bodyPitch, 0, 0.2);
+                    bunny.legExtend = lerp(bunny.legExtend, 0, 0.25);
+                    bunny.frontReach = lerp(bunny.frontReach, 0, 0.25);
+                }
+
+                // Actualizar posición horizontal dentro de los límites
+                bunny.x += bunny.vx;
+                if (bunny.x < margin) {
+                    bunny.x = margin;
+                    bunny.vx = 0;
+                } else if (bunny.x > width - margin) {
+                    bunny.x = width - margin;
+                    bunny.vx = 0;
+                }
+
+                // Encender al instante todos los puntos por los que pase o salte el conejo
+                if (!bunny.grounded) {
+                    const bodyCenterX = bunny.x + bunny.facing * 2 * s;
+                    const bodyCenterY = bunny.y - 45 * s;
+                    const hitRadiusX = 36 * s;
+                    const hitRadiusY = 48 * s;
+
+                    let hitAny = false;
+
+                    for (let i = 0; i < letterHitboxes.length; i++) {
+                        const box = letterHitboxes[i];
+
+                        if (
+                            Math.abs(bodyCenterX - box.cx) > (box.w * 0.5 + hitRadiusX) ||
+                            Math.abs(bodyCenterY - box.cy) > (box.h * 0.5 + hitRadiusY)
+                        ) {
+                            continue;
+                        }
+
+                        for (let d = 0; d < box.dots.length; d++) {
+                            const dot = box.dots[d];
+                            if (dot.revealed) continue;
+
+                            const dx = (bodyCenterX - dot.px) / hitRadiusX;
+                            const dy = (bodyCenterY - dot.py) / hitRadiusY;
+
+                            if (dx * dx + dy * dy <= 1.0) {
+                                dot.revealed = true;
+                                dot.pop = 1.65;
+                                dot.bounceY = -8;
+                                hitAny = true;
+                            }
+                        }
+                    }
+
+                    if (hitAny) {
+                        bunny.earVel += 0.08;
+                    }
+                }
+
+                // Recuperación elástica de proporciones y movimiento de orejas
+                bunny.scaleX = lerp(bunny.scaleX, 1.0, 0.16);
+                bunny.scaleY = lerp(bunny.scaleY, 1.0, 0.16);
+
+                const targetEar = -0.06 - Math.abs(bunny.vx) * 0.035;
+                bunny.earVel += (targetEar - bunny.earAngle) * 0.16;
+                bunny.earVel *= 0.8;
+                bunny.earAngle += bunny.earVel;
+
+                // Parpadeo y movimiento sutil de naricita
+                bunny.blinkTimer++;
+                if (bunny.blinkTimer > bunny.nextBlink + 8) {
+                    bunny.blinkTimer = 0;
+                    bunny.nextBlink = 120 + Math.random() * 140;
+                }
+                bunny.noseTwitch = Math.sin(performance.now() * 0.014) * 0.45;
+            }
+
+            function draw() {
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, width, height);
+
+                // Dibujar los puntos individuales de "FELIZ ANIVERSARIO" con el mismo grosor que el conejo y sin brillo
+                for (let i = 0; i < letterHitboxes.length; i++) {
+                    const box = letterHitboxes[i];
+
+                    // Solo las letras 'A' van en color rosita; el resto en blanco puro
+                    const isPinkLetter = (box.ch === 'A');
+                    ctx.fillStyle = isPinkLetter ? COLOR_PINK : COLOR_WHITE;
+
+                    ctx.beginPath();
+                    let hasVisibleDots = false;
+                    for (let d = 0; d < box.dots.length; d++) {
+                        const dot = box.dots[d];
+                        if (!dot.revealed) continue;
+
+                        hasVisibleDots = true;
+                        dot.pop = lerp(dot.pop, 1.0, 0.16);
+                        dot.bounceY = lerp(dot.bounceY, 0, 0.18);
+
+                        const rDot = DOT_RADIUS * dot.pop;
+                        const py = dot.py + dot.bounceY;
+                        ctx.moveTo(dot.px + rDot, py);
+                        ctx.arc(dot.px, py, rDot, 0, Math.PI * 2);
+                    }
+                    if (hasVisibleDots) {
+                        ctx.fill();
+                    }
+                }
+
+                // Renderizado del conejito sobre la misma cuadrícula global de puntos
+                const s = bunny.unitScale;
+                const isBlinking = bunny.blinkTimer > bunny.nextBlink;
+
+                const minX = Math.floor((bunny.x - 85 * s) / GRID_STEP) * GRID_STEP;
+                const maxX = Math.ceil((bunny.x + 85 * s) / GRID_STEP) * GRID_STEP;
+                const minY = Math.floor((bunny.y - 125 * s) / GRID_STEP) * GRID_STEP;
+                const maxY = Math.ceil((bunny.y + 18 * s) / GRID_STEP) * GRID_STEP;
+
+                const invScaleX = 1 / (s * bunny.scaleX * bunny.facing);
+                const invScaleY = 1 / (s * bunny.scaleY);
+
+                const whiteDots = [];
+                const pinkDots = [];
+
+                for (let gx = minX; gx <= maxX; gx += GRID_STEP) {
+                    const lx = (gx - bunny.x) * invScaleX;
+                    for (let gy = minY; gy <= maxY; gy += GRID_STEP) {
+                        const ly = (gy - bunny.y) * invScaleY;
+                        const color = sampleBunnyPoint(lx, ly, isBlinking);
+                        if (color === COLOR_WHITE) {
+                            whiteDots.push(gx, gy);
+                        } else if (color === COLOR_PINK) {
+                            pinkDots.push(gx, gy);
+                        }
+                    }
+                }
+
+                ctx.fillStyle = COLOR_WHITE;
+                ctx.beginPath();
+                for (let i = 0; i < whiteDots.length; i += 2) {
+                    const px = whiteDots[i];
+                    const py = whiteDots[i + 1];
+                    ctx.moveTo(px + DOT_RADIUS, py);
+                    ctx.arc(px, py, DOT_RADIUS, 0, Math.PI * 2);
+                }
+                ctx.fill();
+
+                if (pinkDots.length > 0) {
+                    ctx.save();
+                    ctx.fillStyle = COLOR_PINK;
+                    ctx.shadowColor = 'rgba(255, 133, 179, 0.5)';
+                    ctx.shadowBlur = 4;
+                    ctx.beginPath();
+                    for (let i = 0; i < pinkDots.length; i += 2) {
+                        const px = pinkDots[i];
+                        const py = pinkDots[i + 1];
+                        ctx.moveTo(px + DOT_RADIUS, py);
+                        ctx.arc(px, py, DOT_RADIUS, 0, Math.PI * 2);
+                    }
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+
+            function loop() {
+                update();
+                draw();
+                requestAnimationFrame(loop);
+            }
+
+            loop();
+        })();
+    </script>
+</body>
+</html>
